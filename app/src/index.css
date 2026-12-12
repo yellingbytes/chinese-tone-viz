@@ -8,7 +8,7 @@ button:focus-visible { outline: 2px solid rgba(36,87,214,0.34); outline-offset: 
 
 .tc-splash {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   z-index: 120;
   display: grid;
   place-items: center;
@@ -79,7 +79,7 @@ button:focus-visible { outline: 2px solid rgba(36,87,214,0.34); outline-offset: 
 .tc-dock-item::before {
   content: "";
   position: absolute;
-  inset: 4px;
+  top: 4px; right: 4px; bottom: 4px; left: 4px;
   border-radius: 17px;
   background: linear-gradient(180deg, rgba(255,255,255,0.86), rgba(255,255,255,0.48));
   box-shadow:

@@ -15,9 +15,35 @@ function readBody(req: any) {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const apiKey = env.OPENAI_API_KEY || process.env.OPENAI_API_KEY || '';
+  // MINITOOL=1 builds the Xiaohongshu 小工具 offline package: one classic
+  // (non-module) IIFE script, ES2017/Chrome 61 target, no network features.
+  const minitool = (env.MINITOOL || process.env.MINITOOL) === '1';
 
   return {
     base: './',
+    resolve: minitool ? {
+      alias: {
+        '@capacitor/core': '/src/native-stub.minitool.ts',
+        '@capacitor/keyboard': '/src/native-stub.minitool.ts',
+        '@capacitor-community/speech-recognition': '/src/native-stub.minitool.ts'
+      }
+    } : undefined,
+    define: { __MINITOOL__: JSON.stringify(minitool) },
+    build: minitool ? {
+      outDir: 'dist-minitool',
+      target: ['es2017', 'chrome61'],
+      modulePreload: false,
+      cssCodeSplit: false,
+      sourcemap: false,
+      rollupOptions: {
+        output: {
+          format: 'iife',
+          inlineDynamicImports: true,
+          entryFileNames: 'assets/app.js',
+          assetFileNames: 'assets/app.[ext]'
+        }
+      }
+    } : undefined,
     server: {
       port: process.env.PORT ? Number(process.env.PORT) : 5173
     },

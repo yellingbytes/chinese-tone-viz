@@ -51,6 +51,9 @@ const APP_VERSION = '0.1.0';
 // language, then toggle-able app-wide from the More menu. -----------------
 const UI_LANG_KEY = 'tc_ui_lang';
 const detectDefaultUiLang = () => {
+  // Minitool build (Xiaohongshu container): Chinese-only chrome, and the
+  // container forbids browser storage, so nothing is read or remembered.
+  if (__MINITOOL__) return 'zh';
   try {
     const saved = localStorage.getItem(UI_LANG_KEY);
     if (saved === 'en' || saved === 'zh') return saved;
@@ -123,7 +126,13 @@ const STRINGS = {
   toolbar_custom_color: { en: 'Custom color', zh: '自定义颜色' },
   tb_tone_characters: { en: 'Hanzi', zh: '汉字' },
   tb_tone_hanziwave: { en: 'Hanzi Wave', zh: '汉字声调波' },
-  tb_tone_waveonly: { en: 'Wave', zh: '声调波' }
+  tb_tone_waveonly: { en: 'Wave', zh: '声调波' },
+  xf_matching: { en: 'Matching tone text', zh: '正在匹配声调文字' },
+  xf_keep: { en: 'Keep', zh: '保留' },
+  xf_another: { en: 'Another', zh: '换一个' },
+  xf_undo: { en: 'Undo', zh: '撤销' },
+  no_phrase: { en: 'No matching phrase found', zh: '没找到匹配的短句' },
+  no_match: { en: 'No matching text found', zh: '没找到匹配的文字' }
 };
 const COLOR_CHIPS = ['#1c1917', '#ef4444', '#f97316', '#eab308', '#22c55e', '#0ea5e9', '#2563eb', '#8b5cf6', '#ec4899', '#ffffff'];
 const CUSTOM_COLOR_MAP = [
@@ -166,6 +175,14 @@ const hsvToHex = (h, s, v) => {
   else if (h < 300) [r, g, b] = [x, 0, c];
   else [r, g, b] = [c, 0, x];
   return '#' + [r, g, b].map(n => Math.round((n + m) * 255).toString(16).padStart(2, '0')).join('');
+};
+
+// Haptics: the minitool container exposes vibrateShort (client 9.50+); plain
+// web gets navigator.vibrate. Both are optional — absent means no buzz.
+const haptic = (ms) => {
+  const mt = (typeof window !== 'undefined' && window.xhs && window.xhs.miniTool) || null;
+  if (mt && typeof mt.vibrateShort === 'function') { try { mt.vibrateShort(); return; } catch (e) {} }
+  if (typeof navigator !== 'undefined' && navigator.vibrate) { try { navigator.vibrate(ms); } catch (e) {} }
 };
 
 const pinyinPro = { pinyin };
@@ -273,7 +290,12 @@ export default class App extends React.Component {
    *  time they're shown. Google families ship Simplified (SC) and
    *  Traditional (TC) cuts, so the active script picks which one to load.
    * =================================================================== */
-  static FONTS = [
+  static FONTS = __MINITOOL__ ? [
+    { id:'system',     label:'系统黑体',                group:'System',      stack:'system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif' },
+    { id:'pingfang',   label:'苹方 PingFang',          group:'System',      stack:'"PingFang SC","PingFang TC","PingFang HK",sans-serif' },
+    { id:'songti',     label:'宋体 Songti',            group:'System',      stack:'"Songti SC","Songti TC","SimSun",serif' },
+    { id:'kaiti',      label:'楷体 Kaiti',             group:'System',      stack:'"Kaiti SC","Kaiti TC","STKaiti","KaiTi",serif' }
+  ] : [
     { id:'system',     label:'System Sans',           group:'System',      stack:'system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif' },
     { id:'pingfang',   label:'PingFang · 苹方',        group:'System',      stack:'"PingFang SC","PingFang TC","PingFang HK",sans-serif' },
     { id:'songti',     label:'Songti · 宋体',          group:'System',      stack:'"Songti SC","Songti TC","SimSun",serif' },
@@ -304,6 +326,7 @@ export default class App extends React.Component {
 
   // inject a font's stylesheet once for the active script (idempotent)
   ensureFont(id, script){
+    if (__MINITOOL__) return;   // offline container: packaged system fonts only
     if (typeof document === 'undefined') return;
     if (!this._loadedFonts) this._loadedFonts = new Set();
     const f = this.fontDef(id);
@@ -771,7 +794,7 @@ export default class App extends React.Component {
     marquee: null,           // {x, y, w, h} in screen space while box-selecting
     defColor: '#161410',     // colour + weight applied to new blocks / shown in toolbar
     defWeight: 700,
-    defFont: 'noto-sans',    // typeface applied to new blocks / shown in toolbar
+    defFont: __MINITOOL__ ? 'system' : 'noto-sans',    // typeface applied to new blocks / shown in toolbar
     defScale: null,          // last size the user set on any block; applied to new blocks too
     script: 'simplified',    // 'simplified' | 'traditional' — render-time glyph conversion
     uiLang: detectDefaultUiLang(), // 'en' | 'zh' — interface chrome language, not the canvas content
@@ -1103,14 +1126,15 @@ export default class App extends React.Component {
   }
   setUiLang(lang) {
     if (lang !== 'en' && lang !== 'zh') return;
-    try { localStorage.setItem(UI_LANG_KEY, lang); } catch (e) {}
+    if (!__MINITOOL__) { try { localStorage.setItem(UI_LANG_KEY, lang); } catch (e) {} }
     this.setState({ uiLang: lang });
   }
 
   /* ---- Phase 2: AI rewrite by tone (OpenAI, direct from browser) ---- */
-  getAiKey() { try { return localStorage.getItem('tc_ai_key') || ''; } catch (e) { return ''; } }
+  getAiKey() { if (__MINITOOL__) return ''; try { return localStorage.getItem('tc_ai_key') || ''; } catch (e) { return ''; } }
   hasAiAccess() { return true; } // relay-first; browser key remains an optional fallback
   setAiKeyPrompt() {
+    if (__MINITOOL__) return;
     const cur = this.getAiKey();
     const v = window.prompt('Paste your OpenAI API key (stored only in this browser):', cur ? '' : '');
     if (v == null) return;
@@ -1194,6 +1218,9 @@ export default class App extends React.Component {
     return got;
   }
   async postChatCompletion(body) {
+    // The minitool container has no network at all: every rewrite falls back to
+    // the local exact-tone character pools below.
+    if (__MINITOOL__) throw new Error('no-ai');
     const relay = await fetch('/api/rewrite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1422,7 +1449,7 @@ Respond with ONLY a JSON object:
       const check = this.verifyCandidate(fallback, target);
       if (this.isPlainHanziText(fallback) && fallback.length === target.length && check.toneMatch) text = fallback;
     }
-    if (!text) { this.flash('No matching phrase found'); return; }
+    if (!text) { this.flash(this.t('no_phrase')); return; }
 
     const xs = path.map(p => p.x), ys = path.map(p => p.y);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -1526,7 +1553,7 @@ Respond with ONLY a JSON object:
       }
       this.setState({ waveXform: null });
       this.restoreSnapshot(preSnap);
-      this.flash('No matching text found');
+      this.flash(this.t('no_match'));
       return;
     }
     this._xformPreSnap = preSnap;
@@ -1633,7 +1660,7 @@ Respond with ONLY a JSON object:
       const control = a.which === 'control' ? pt : { x: (a.p0.x + end.x) / 2, y: (a.p0.y + end.y) / 2 };
       const M = this.scaleMetrics(this.metrics(), (this.state.blocks.find(b => b.id === a.blockId) || {}).scale || 1);
       const tone = this.classifyTone(a.p0, control, end, a.adv, M);
-      if (tone !== a.lastTone) { a.lastTone = tone; if (navigator.vibrate) navigator.vibrate(6); }  // haptic on class change
+      if (tone !== a.lastTone) { a.lastTone = tone; haptic(6); }  // haptic on class change
       a.live = { gi: a.gi, p0: a.p0, control, end, tone, guideOffsetY: a.guideOffsetY || 0 };
       this.setState({ waveLive: a.live });
     } else if (a.type === 'draw') {
@@ -1696,7 +1723,7 @@ Respond with ONLY a JSON object:
         const guide = { id: this._nextGuideId++, points: normalized.points, tones: normalized.tones };
         this.pushSnapshot(a.preSnap);
         this.setState(s => ({ drawGuides: [...(s.drawGuides || []), guide] }));
-        if (navigator.vibrate) navigator.vibrate(8);
+        haptic(8);
         this.generatePhraseFromDraw(normalized.tones, normalized.points, null, guide.id);
       }
     } else if ((a.type === 'drag' || a.type === 'resize' || a.type === 'scale') && a.moved) {
@@ -2260,7 +2287,7 @@ Respond with ONLY a JSON object:
     if (selected) {
       children.push(React.createElement('div', {
         key: 'sel', style: {
-          position: 'absolute', inset: '-3px', border: `${1.25 / (this.state.zoom || 1)}px solid ${TOK.cobalt}`,
+          position: 'absolute', top: '-3px', right: '-3px', bottom: '-3px', left: '-3px', border: `${1.25 / (this.state.zoom || 1)}px solid ${TOK.cobalt}`,
           borderRadius: `${7 / (this.state.zoom || 1)}px`, pointerEvents: 'none',
           boxShadow: `0 0 0 ${4 / (this.state.zoom || 1)}px rgba(36,87,214,0.07), inset 0 0 0 ${1 / (this.state.zoom || 1)}px rgba(255,255,255,0.55)`
         }
@@ -2645,7 +2672,7 @@ Respond with ONLY a JSON object:
               const hue = parseFloat(e.target.value) || 0;
               applyCustomColor(hsvToHex(hue, pickerSat, pickerVal), { customPickerHue: hue });
             },
-            style: { position: 'absolute', inset: -8, width: 'calc(100% + 16px)', opacity: 0, cursor: 'pointer' }
+            style: { position: 'absolute', top: -8, right: -8, bottom: -8, left: -8, width: 'calc(100% + 16px)', opacity: 0, cursor: 'pointer' }
           }),
           h('span', {
             style: {
@@ -2887,7 +2914,7 @@ Respond with ONLY a JSON object:
       width: '100%',
       height: '100%',
       viewBox: `0 0 ${window.innerWidth || 1} ${window.innerHeight || 1}`,
-      style: { position: 'fixed', inset: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 44 }
+      style: { position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 44 }
     },
       guides.map(g => h('polyline', {
         key: g.id,
@@ -2916,12 +2943,12 @@ Respond with ONLY a JSON object:
       key: 'canvas-draw',
       onMouseDown: (e) => this.onDrawDown(e),
       onTouchStart: (e) => this.onDrawDown(e),
-      style: { position: 'fixed', inset: 0, zIndex: 45, pointerEvents: 'auto', cursor: 'crosshair', touchAction: 'none' }
+      style: { position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, zIndex: 45, pointerEvents: 'auto', cursor: 'crosshair', touchAction: 'none' }
     },
       (dp && dp.length > 1) ? h('svg', {
         key: 'path',
         width: '100%', height: '100%', viewBox: `0 0 ${window.innerWidth || 1} ${window.innerHeight || 1}`,
-        style: { position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }
+        style: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'visible', pointerEvents: 'none' }
       },
         h('polyline', {
           key: 'p',
@@ -2952,7 +2979,7 @@ Respond with ONLY a JSON object:
   flash(msg, duration = 1800) { this.setState({ toast: msg }); clearTimeout(this._toastT); this._toastT = setTimeout(() => this.setState({ toast: '' }), duration); }
   // Open a URL in the system browser. On Capacitor a _blank window.open is
   // routed to Safari; on web it opens a new tab.
-  openExternal(url) { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (e) {} }
+  openExternal(url) { if (__MINITOOL__) return; try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (e) {} }
   share() { this.flash('Export coming soon'); }
   playMotion() {
     const spd = this.state.motionSpeed || 1;
@@ -3020,7 +3047,7 @@ Respond with ONLY a JSON object:
         );
     return h('div', {
       key: 'dictbar',
-      style: { position: 'absolute', left: 0, right: 0, bottom: 'env(safe-area-inset-bottom)', display: 'flex', justifyContent: 'center', zIndex: 50, userSelect: 'none', pointerEvents: 'none' }
+      style: { position: 'absolute', left: 0, right: 0, bottom: 'var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))', display: 'flex', justifyContent: 'center', zIndex: 50, userSelect: 'none', pointerEvents: 'none' }
     },
       h('div', {
         className: 'tc-dock-shell',
@@ -3055,7 +3082,7 @@ Respond with ONLY a JSON object:
 
     const grid = React.createElement('div', {
       key: 'grid', style: {
-        position: 'absolute', inset: 0, pointerEvents: 'none',
+        position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, pointerEvents: 'none',
         backgroundColor: TOK.canvas,
         backgroundImage: [
           'radial-gradient(rgba(36,31,22,0.105) 1.05px, transparent 1.05px)',
@@ -3070,7 +3097,7 @@ Respond with ONLY a JSON object:
     const bg = React.createElement('div', {
       key: 'bg', onMouseDown: (e) => this.onBgDown(e), onTouchStart: (e) => this.onBgTouchStart(e),
       onDoubleClick: (e) => { const p = this.toWorld(e.clientX, e.clientY); this.addTextBlockAt(p.x, p.y); },
-      style: { position: 'absolute', inset: 0, pointerEvents: 'auto', touchAction: 'none', cursor: panning ? 'grabbing' : (this._space ? 'grab' : 'default') }
+      style: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, pointerEvents: 'auto', touchAction: 'none', cursor: panning ? 'grabbing' : (this._space ? 'grab' : 'default') }
     });
 
     // world layer: pan + zoom applied once; blocks live in world coordinates.
@@ -3092,7 +3119,7 @@ Respond with ONLY a JSON object:
     }) : null;
 
     const canvasContent = React.createElement('div', {
-      style: { position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'auto', userSelect: 'none', WebkitUserSelect: 'none' }
+      style: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', pointerEvents: 'auto', userSelect: 'none', WebkitUserSelect: 'none' }
     }, grid, bg, world, marqueeEl);
 
     const toolbarBlock = this.state.selectedIds.length ? this.state.blocks.find(b => b.id === this.state.selectedIds[0]) : null;
@@ -3189,14 +3216,14 @@ Respond with ONLY a JSON object:
       key: 'more-backdrop',
       onMouseDown: () => this.closeMoreMenu(),
       onTouchStart: () => this.closeMoreMenu(),
-      style: { position: 'fixed', inset: 0, zIndex: 89, pointerEvents: 'auto', background: 'transparent' }
+      style: { position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, zIndex: 89, pointerEvents: 'auto', background: 'transparent' }
     }) : null;
     const moreDropdown = st.moreMenuOpen ? this.renderMoreDropdown(h) : null;
 
     // While the settings menu is open, lift the top bar above the text toolbar
     // (shell z60, its menus z75) so the glass dropdown layers on top of it.
     const topBar = h('div', {
-      style: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 'env(safe-area-inset-top)', display: 'flex', justifyContent: 'flex-end', zIndex: st.moreMenuOpen ? 90 : 50, userSelect: 'none', pointerEvents: 'none' }
+      style: { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 'var(--safe-area-inset-top, env(safe-area-inset-top, 0px))', display: 'flex', justifyContent: 'flex-end', zIndex: st.moreMenuOpen ? 90 : 50, userSelect: 'none', pointerEvents: 'none' }
     },
       h('div', { style: {
         position: 'relative',
@@ -3227,7 +3254,7 @@ Respond with ONLY a JSON object:
     // -- bottom creation dock (selection tools live in the text toolbar) -------
     // While dictating, the dock morphs into an inline live soundwave bar.
     const dock = st.dictating ? this.renderDictationBar(h) : h('div', {
-      style: { position: 'absolute', left: 0, right: 0, bottom: 'env(safe-area-inset-bottom)', display: 'flex', justifyContent: 'center', zIndex: 50, userSelect: 'none', pointerEvents: 'none' }
+      style: { position: 'absolute', left: 0, right: 0, bottom: 'var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))', display: 'flex', justifyContent: 'center', zIndex: 50, userSelect: 'none', pointerEvents: 'none' }
     },
       h('div', { className: 'tc-dock-shell', style: {
         pointerEvents: 'auto',
@@ -3243,7 +3270,7 @@ Respond with ONLY a JSON object:
         WebkitBackdropFilter: 'blur(24px) saturate(1.22)'
       } },
         dockItem(TextT, this.t('dock_text'), () => this.addTextBlock()),
-        dockItem(Microphone, this.t('dock_dictate'), () => this.dictateTap(), { active: st.recording || st.activeSheet === 'dictation' }),
+        __MINITOOL__ ? null : dockItem(Microphone, this.t('dock_dictate'), () => this.dictateTap(), { active: st.recording || st.activeSheet === 'dictation' }),
         // Draw is the freehand tone-line tool ONLY — independent from the pen
         // (Wave Edit) tool, which lives in a selected block's toolbar. Tapping
         // it again turns it off explicitly (a stray canvas tap won't cancel it).
@@ -3257,7 +3284,7 @@ Respond with ONLY a JSON object:
     // -- empty state: a single localized invitation that floats just above the
     // dock with a gently bobbing down-chevron pointing at the creation tools ----
     const empty = (!st.blocks.length) ? h('div', {
-      style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 'calc(env(safe-area-inset-bottom) + 82px)', pointerEvents: 'none', zIndex: 5 }
+      style: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 'calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 82px)', pointerEvents: 'none', zIndex: 5 }
     },
       h('div', { className: 'tc-empty-hint' },
         h('div', { style: { fontSize: 15, fontWeight: 650, color: TOK.inkSoft, letterSpacing: 0, textAlign: 'center', maxWidth: 244, lineHeight: 1.4 } }, this.t('empty_start')),
@@ -3266,8 +3293,8 @@ Respond with ONLY a JSON object:
     ) : null;
 
     // -- bottom sheet shell (centered, capped width) ---------------------------
-    const sheet = (title, body, onClose) => h('div', { key: 'sheet', style: { position: 'fixed', inset: 0, zIndex: 80, display: 'flex', justifyContent: 'center', alignItems: 'flex-end' } },
-      h('div', { onClick: onClose, style: { position: 'absolute', inset: 0, background: 'rgba(57,43,24,0.08)' } }),
+    const sheet = (title, body, onClose) => h('div', { key: 'sheet', style: { position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, zIndex: 80, display: 'flex', justifyContent: 'center', alignItems: 'flex-end' } },
+      h('div', { onClick: onClose, style: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, background: 'rgba(57,43,24,0.08)' } }),
       h('div', { style: {
         position: 'relative',
         width: 'calc(100% - 16px)',
@@ -3279,7 +3306,7 @@ Respond with ONLY a JSON object:
         borderBottom: 'none',
         borderRadius: `${R.sheet}px ${R.sheet}px 0 0`,
         boxShadow: '0 -16px 46px rgba(57,43,24,0.14), 0 -1px 0 rgba(255,255,255,0.72)',
-        padding: '8px 18px calc(20px + env(safe-area-inset-bottom))',
+        padding: '8px 18px calc(20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))',
         backdropFilter: 'blur(24px) saturate(1.18)',
         WebkitBackdropFilter: 'blur(24px) saturate(1.18)'
       } },
@@ -3308,22 +3335,22 @@ Respond with ONLY a JSON object:
 
     // -- Wave transform UI: pending label, done controls, or (no key) the chip --
     const xf = st.waveXform;
-    const barBase = { position: 'absolute', left: '50%', bottom: 'calc(env(safe-area-inset-bottom) + 78px)', transform: 'translateX(-50%)', zIndex: 55 };
+    const barBase = { position: 'absolute', left: '50%', bottom: 'calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 78px)', transform: 'translateX(-50%)', zIndex: 55 };
     let waveTransformUi = null;
     if (xf && xf.phase === 'pending') {
       waveTransformUi = h('div', { key: 'xfp', style: barBase },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, padding: '10px 18px', borderRadius: 999, background: TOK.surfaceStrong, border: `1px solid ${TOK.hairline}`, boxShadow: TOK.shadowSoft, backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } },
           h('span', { style: { width: 16, height: 16, borderRadius: '50%', background: `linear-gradient(90deg,${TOK.cobalt},#6d5bd6,${TOK.vermilion})`, animation: 'tc-breathe 1.5s ease-in-out infinite' } }),
-          h('span', { style: { fontSize: 13.5, fontWeight: 650, color: TOK.ink } }, 'Matching tone text')));
+          h('span', { style: { fontSize: 13.5, fontWeight: 650, color: TOK.ink } }, this.t('xf_matching'))));
     } else if (xf && xf.phase === 'done') {
       const btn = (label, onClick, primary) => h('button', { key: label, onClick, style: { display: 'flex', alignItems: 'center', gap: 6, padding: '10px 16px', borderRadius: 999, border: primary ? 'none' : `1px solid ${TOK.hairline}`, background: primary ? TOK.ink : TOK.surfaceStrong, color: primary ? '#fff' : TOK.ink, fontWeight: 650, fontSize: 13.5, cursor: 'pointer', boxShadow: primary ? '0 8px 20px rgba(21,19,15,0.18)' : TOK.shadowSoft } }, label);
       waveTransformUi = h('div', { key: 'xfd', style: { ...barBase, display: 'flex', gap: 8, background: 'transparent' } },
-        btn('Keep', () => this.endTransform(), true),
-        btn('Another', () => this.anotherCandidate()),
-        btn('Undo', () => { this.endTransform(); this.undo(); }));
+        btn(this.t('xf_keep'), () => this.endTransform(), true),
+        btn(this.t('xf_another'), () => this.anotherCandidate()),
+        btn(this.t('xf_undo'), () => { this.endTransform(); this.undo(); }));
     }
     // Draw hint — draw a tone line, left to right
-    const topBar2 = { position: 'absolute', top: 'calc(env(safe-area-inset-top) + 62px)', left: '50%', transform: 'translateX(-50%)', zIndex: 55 };
+    const topBar2 = { position: 'absolute', top: 'calc(var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) + 62px)', left: '50%', transform: 'translateX(-50%)', zIndex: 55 };
     const drawChip = null;
     const drawHint = st.drawMode ? h('div', { key: 'drawhint', style: { ...topBar2, display: 'flex', gap: 8, alignItems: 'center' } },
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, padding: '9px 15px', borderRadius: 999, background: TOK.surfaceStrong, border: `1px solid ${TOK.hairline}`, boxShadow: TOK.shadowSoft, fontSize: 13.5, fontWeight: 650, color: TOK.ink, backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } },
@@ -3339,7 +3366,7 @@ Respond with ONLY a JSON object:
     ) : null;
 
     // -- toast -----------------------------------------------------------------
-    const toast = st.toast ? h('div', { key: 'toast', style: { position: 'fixed', left: '50%', bottom: 'calc(100px + env(safe-area-inset-bottom))', transform: 'translateX(-50%)', background: TOK.ink, color: '#fff', fontSize: 13.5, fontWeight: 650, lineHeight: 1.35, padding: '10px 18px', borderRadius: 999, zIndex: 90, boxShadow: '0 8px 24px rgba(28,25,23,0.28)', width: 'max-content', maxWidth: 'min(520px, calc(100vw - 32px))', whiteSpace: 'normal', textAlign: 'center' } }, st.toast) : null;
+    const toast = st.toast ? h('div', { key: 'toast', style: { position: 'fixed', left: '50%', bottom: 'calc(100px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))', transform: 'translateX(-50%)', background: TOK.ink, color: '#fff', fontSize: 13.5, fontWeight: 650, lineHeight: 1.35, padding: '10px 18px', borderRadius: 999, zIndex: 90, boxShadow: '0 8px 24px rgba(28,25,23,0.28)', width: 'max-content', maxWidth: 'min(520px, calc(100vw - 32px))', whiteSpace: 'normal', textAlign: 'center' } }, st.toast) : null;
     const splash = st.splashVisible ? this.renderSplash(h) : null;
 
     return h('div', {
@@ -3347,7 +3374,7 @@ Respond with ONLY a JSON object:
       // pan the canvas (including when starting over a text block) without
       // popping a context menu on release
       onContextMenu: (e) => e.preventDefault(),
-      style: { position: 'fixed', inset: 0, overflow: 'hidden', background: TOK.canvas, fontFamily: "-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',system-ui,sans-serif", color: TOK.ink, WebkitFontSmoothing: 'antialiased', textRendering: 'optimizeLegibility' }
+      style: { position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', background: TOK.canvas, fontFamily: "-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',system-ui,sans-serif", color: TOK.ink, WebkitFontSmoothing: 'antialiased', textRendering: 'optimizeLegibility' }
     }, v.canvasContent, empty, drawGuides, canvasDrawOverlay, v.textToolbar, moreBackdrop, topBar, dock, activeSheet, rewriteChip, waveTransformUi, drawChip, drawHint, toast, splash);
   }
 
@@ -3464,9 +3491,9 @@ Respond with ONLY a JSON object:
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, paddingTop: 14, borderTop: `1px solid ${TOK.sepSoft}` } },
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
           h('div', { style: { fontSize: 13, fontWeight: 750, color: TOK.ink } }, `${this.t('credit_prefix')} Nathan Guo`),
-          h('a', {
-            href: 'https://linktr.ee/yellingbytes',
-            target: '_blank', rel: 'noopener noreferrer',
+          h(__MINITOOL__ ? 'span' : 'a', {
+            href: __MINITOOL__ ? undefined : 'https://linktr.ee/yellingbytes',
+            target: __MINITOOL__ ? undefined : '_blank', rel: __MINITOOL__ ? undefined : 'noopener noreferrer',
             onClick: (e) => { e.preventDefault(); this.openExternal('https://linktr.ee/yellingbytes'); },
             onMouseEnter: (e) => { e.currentTarget.style.color = TOK.ink; },
             onMouseLeave: (e) => { e.currentTarget.style.color = TOK.inkSoft; },
@@ -3566,10 +3593,10 @@ Respond with ONLY a JSON object:
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, padding: '5px 8px 8px' } },
         this.brandMark(h, 24),
         h('span', { style: { fontSize: 13.5, fontWeight: 780, color: TOK.ink, letterSpacing: 0.1 } }, 'Tone Canvas'),
-        h('span', { style: { marginLeft: 'auto' } }, langToggle)
+        __MINITOOL__ ? null : h('span', { style: { marginLeft: 'auto' } }, langToggle)
       ),
       this.menuRow(h, { Comp: Info, label: this.t('about'), tint: 'ink', trailing: chevron, onClick: () => { this.closeMoreMenu(); this.openSheet('about'); } }),
-      this.menuRow(h, { Comp: Key, label: this.t('ai_key'), tint: 'cobalt', trailing: chip(hasKey ? this.t('key_set') : this.t('key_server'), hasKey), onClick: () => { this.closeMoreMenu(); this.setAiKeyPrompt(); } }),
+      __MINITOOL__ ? null : this.menuRow(h, { Comp: Key, label: this.t('ai_key'), tint: 'cobalt', trailing: chip(hasKey ? this.t('key_set') : this.t('key_server'), hasKey), onClick: () => { this.closeMoreMenu(); this.setAiKeyPrompt(); } }),
       divider,
       this.menuRow(h, { Comp: Trash, label: this.t('reset_canvas'), danger: true, onClick: () => { this.closeMoreMenu(); if (typeof window !== 'undefined' && window.confirm(this.t('confirm_reset'))) this.resetCanvas(); } })
     );
